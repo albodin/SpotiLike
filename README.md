@@ -2,43 +2,69 @@
 
 A physical "like" button for Spotify. Press it and the song that's playing gets
 added to (or removed from) your Liked Songs. Its light shows whether the current
-song is liked. It runs on a Raspberry Pi Zero W or Zero 2 W with the
+song is liked, and double-press, triple-press and hold skip, go back and
+pause. It runs on a Raspberry Pi Zero W or Zero 2 W with the
 [Uno IR](https://github.com/albodin/Uno_IR_KMK) one-key board plugged into its
 USB port, and it's set up and controlled from your phone or computer.
 
 ## What you need
 
-- Raspberry Pi Zero W / Zero 2 W (or any Pi) with Raspberry Pi OS Lite 32-bit,
-  Bookworm or newer
-- The Uno IR board running the firmware from
-  [Uno_IR_KMK](https://github.com/albodin/Uno_IR_KMK) (`board/` folder), and a
-  micro-USB OTG adapter
-- A Spotify app at <https://developer.spotify.com/dashboard>. Its owner needs
-  Spotify Premium, and anyone else who uses it goes under *User Management*
-  (up to 5). The SpotiLike page lists the Redirect URIs to add.
+- A Raspberry Pi Zero W or Zero 2 W (any Pi works), a microSD card and a power
+  supply
+- The Uno IR button board and a micro-USB OTG adapter
+- Spotify Premium for whoever creates the Spotify app in step 4
+- A computer for preparing the SD card and running one command
 
-## Install on the Pi
+## Setup
 
-1. Flash Raspberry Pi OS Lite with Raspberry Pi Imager. In its settings, set a
-   username, your Wi-Fi, and turn on SSH with **public-key** login.
-2. Copy this folder to the Pi and run the installer:
+### 1. Prepare the SD card
 
-   ```sh
-   scp -r SpotiLike pi@raspberrypi.local:
-   ssh pi@raspberrypi.local
-   sudo ./SpotiLike/deploy/install.sh
-   ```
+In [Raspberry Pi Imager](https://www.raspberrypi.com/software/), choose your Pi
+model, **Raspberry Pi OS Lite (32-bit)** (under *Raspberry Pi OS (other)*) and
+your SD card. When it offers to customise settings, set:
 
-   It prints the setup hotspot's name and password. Write them down.
-3. On a phone or computer on the same Wi-Fi, open `http://spotilike.local/`. Tap
-   **Pair this device** and press the button when the light breathes blue.
-4. Under **Spotify**, paste your app's Client ID, then tap **Log in with
-   Spotify** and approve. Accept the one-time "not private" warning (see below).
+- Hostname: `spotilike`
+- A username and password
+- Your Wi-Fi network (2.4 GHz)
+- SSH: on
 
-Re-run the installer any time to update. Settings, the Spotify login and paired
-devices are kept in `/var/lib/spotilike`.
+Put the card in the Pi and power it on. The first start takes a few minutes.
 
-Installer options: `--hostname NAME`, `--no-wifi-setup`, `--keep-bluetooth`.
+### 2. Install SpotiLike
+
+On a computer on the same Wi-Fi, open a terminal (Terminal on Mac and Linux,
+PowerShell on Windows). Log in to the Pi with the username you chose, then run
+the installer:
+
+```sh
+ssh yourname@spotilike.local
+curl -fsSL https://raw.githubusercontent.com/albodin/SpotiLike/main/deploy/install.sh | sudo bash
+```
+
+It takes about 5 minutes and ends by printing a hotspot name and password.
+Write them down: you need them to change the Pi's Wi-Fi later. Run the same
+command again any time to update SpotiLike.
+
+### 3. Set up the button
+
+Install the button's firmware with steps 1 to 3 of *Installation* in the
+[Uno_IR_KMK README](https://github.com/albodin/Uno_IR_KMK#installation) (skip
+step 4). Then plug the button into the Pi's micro-USB port marked **USB** (not
+PWR) with the OTG adapter.
+
+### 4. Finish on your phone
+
+Open `http://spotilike.local/` on a phone or computer on the same Wi-Fi.
+
+1. Tap **Pair this device** and press the button when its light breathes blue.
+2. Under **Spotify**, follow the steps to create a Spotify app and paste its
+   Client ID.
+3. Tap **Log in with Spotify** and accept the one-time "not private" warning
+   (see [Logging in to Spotify](#logging-in-to-spotify)).
+
+Settings, the Spotify login and paired devices are kept in
+`/var/lib/spotilike`. Installer options go after `sudo bash -s --`:
+`--hostname NAME`, `--no-wifi-setup`, `--keep-bluetooth`.
 
 ## Using it
 
