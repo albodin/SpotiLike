@@ -19,12 +19,17 @@ class FakeSpotifyServer:
         self.refresh_count = 0
         self.saved = set()
         self.calls = []
+        self.queries = []
+        self.bodies = []
         self.fail_next = None  # (status, headers)
         self.expire_access = False
         self.revoked = False
         app = web.Application()
         app.router.add_post("/api/token", self.token)
         app.router.add_get("/v1/me/player/currently-playing", self.now_playing)
+        app.router.add_get("/v1/me/player", self.now_playing)
+        app.router.add_get("/v1/me/player/devices", self.devices)
+        app.router.add_put("/v1/me/player", self.transfer)
         app.router.add_get("/v1/me/library/contains", self.contains)
         app.router.add_put("/v1/me/library", self.save)
         app.router.add_delete("/v1/me/library", self.remove)
@@ -55,6 +60,7 @@ class FakeSpotifyServer:
 
     def _check(self, request):
         self.calls.append((request.method, request.path, request.query.get("uris")))
+        self.queries.append((request.path, dict(request.query)))
         if self.fail_next:
             status, headers, *body = self.fail_next
             self.fail_next = None
@@ -66,21 +72,33 @@ class FakeSpotifyServer:
     async def now_playing(self, request):
         if (r := self._check(request)) is not None:
             return r
-        return web.json_response(
-            {
-                "is_playing": True,
-                "progress_ms": 1000,
-                "currently_playing_type": "track",
-                "item": {
-                    "type": "track",
-                    "uri": "spotify:track:abc",
-                    "name": "Song",
-                    "is_local": False,
-                    "duration_ms": 200000,
-                    "artists": [{"name": "A"}, {"name": "B"}],
-                },
-            }
-        )
+        data = {
+            "is_playing": True,
+            "progress_ms": 1000,
+            "currently_playing_type": "track",
+            "item": {
+                "type": "track",
+                "uri": "spotify:track:abc",
+                "name": "Song",
+                "is_local": False,
+                "duration_ms": 200000,
+                "artists": [{"name": "A"}, {"name": "B"}],
+            },
+        }
+        if request.path == "/v1/me/player":
+            data["device"] = {"id": "phone", "name": "Phone", "is_active": True}
+        return web.json_response(data)
+
+    async def devices(self, request):
+        if (r := self._check(request)) is not None:
+            return r
+        return web.json_response({"devices": [{"id": "phone", "is_active": False}, {"id": None, "name": "restricted"}]})
+
+    async def transfer(self, request):
+        if (r := self._check(request)) is not None:
+            return r
+        self.bodies.append(await request.json())
+        return web.Response(status=204)
 
     async def contains(self, request):
         if (r := self._check(request)) is not None:
@@ -174,6 +192,27 @@ class SpotifyTests(unittest.IsolatedAsyncioTestCase):
              ("PUT", "/v1/me/player/pause", None), ("PUT", "/v1/me/player/play", None)],
         )
 
+    async def test_playback_state_includes_the_device(self):
+        await self.login()
+        pb = await self.spotify.currently_playing()
+        self.assertEqual(pb.device_id, "phone")
+        self.assertIn(("GET", "/v1/me/player", None), self.fake.calls)
+        self.assertEqual(await self.spotify.devices(), ["phone"])
+
+    async def test_resume_and_skip_on_an_idle_device(self):
+        await self.login()
+        await self.spotify.resume("phone")
+        self.assertEqual(self.fake.bodies, [{"device_ids": ["phone"], "play": True}])
+        await self.spotify.skip_next("phone")
+        self.assertIn(("/v1/me/player/next", {"device_id": "phone"}), self.fake.queries)
+
+    async def test_older_login_still_reads_whats_playing(self):
+        await self.login()
+        self.spotify.token["scope"] = "user-read-currently-playing user-library-read user-library-modify"
+        pb = await self.spotify.currently_playing()
+        self.assertEqual((pb.uri, pb.device_id), ("spotify:track:abc", None))
+        self.assertIn(("GET", "/v1/me/player/currently-playing", None), self.fake.calls)
+
     async def test_older_login_cannot_control_playback(self):
         await self.login()
         self.spotify.token["scope"] = "user-read-currently-playing user-library-read user-library-modify"
@@ -187,7 +226,7 @@ class SpotifyTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(SpotifyError, "needs Spotify Premium"):
             await self.spotify.skip_next()
         self.fake.fail_next = (404, {}, '{"error": {"status": 404, "reason": "NO_ACTIVE_DEVICE"}}')
-        with self.assertRaisesRegex(SpotifyError, "Nothing is playing on any device"):
+        with self.assertRaisesRegex(SpotifyError, "No Spotify device is active"):
             await self.spotify.skip_next()
 
     async def test_state_mismatch_rejected(self):

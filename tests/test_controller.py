@@ -20,6 +20,8 @@ class FakeSpotify:
         self.logged_in = True
         self.can_control = True
         self.playing = None
+        self.device_list = []
+        self.device_args = []
         self.saved = set()
         self.calls = []
         self.error = None
@@ -42,21 +44,28 @@ class FakeSpotify:
         self.calls.append(("remove", uri))
         self.saved.discard(uri)
 
-    async def skip_next(self):
+    async def devices(self):
+        self.calls.append(("devices",))
+        return self.device_list
+
+    async def skip_next(self, device_id=None):
         self.calls.append(("next",))
+        self.device_args.append(device_id)
         if self.error:
             raise self.error
 
-    async def skip_previous(self):
+    async def skip_previous(self, device_id=None):
         self.calls.append(("previous",))
+        self.device_args.append(device_id)
         if self.error:
             raise self.error
 
     async def pause(self):
         self.calls.append(("pause",))
 
-    async def resume(self):
+    async def resume(self, device_id=None):
         self.calls.append(("resume",))
+        self.device_args.append(device_id)
 
 
 class FakeDevice:
@@ -261,6 +270,36 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.wifi.started, 1)
         self.assertTrue(self.c._actions.empty())
         self.assertEqual(self.c.led_command(), "breathe 0 0 80")
+
+    async def test_paused_song_is_kept_while_its_device_is_connected(self):
+        self.spotify.playing = Playback(False, SONG_A.uri, "A", "Artist", 0, 200_000, "phone")
+        self.spotify.saved.add(SONG_A.uri)
+        await self.c._poll()
+        self.spotify.playing = None
+        self.spotify.device_list = ["phone"]
+        await self.c._poll()
+        self.assertEqual((self.c.playback.uri, self.c.playback.is_playing), (SONG_A.uri, False))
+        self.assertEqual(self.steady_led(), "hsv 85 255 20")  # dim green, not off
+
+        await self.press(hold=0.08)
+        self.assertEqual(self.api_calls("resume", "pause"), [("resume",)])
+        self.assertEqual(self.spotify.device_args, ["phone"])
+        await self.press(times=2)
+        self.assertEqual(self.spotify.device_args, ["phone", "phone"])
+        await self.press()
+        self.assertEqual(self.spotify.saved, set(), "liking still works on the kept song")
+
+        self.spotify.device_list = []
+        await self.c._poll()
+        self.assertIsNone(self.c.playback)
+        self.assertEqual(self.steady_led(), "off")
+
+    async def test_active_device_needs_no_device_id(self):
+        self.spotify.playing = Playback(False, SONG_A.uri, "A", "Artist", 0, 200_000, "phone")
+        await self.c._poll()
+        await self.press(hold=0.08)
+        self.assertEqual(self.spotify.device_args, [None])
+        self.assertEqual(self.api_calls("devices"), [])
 
     async def test_led_states(self):
         self.spotify.logged_in = False

@@ -24,7 +24,8 @@ from .config import Store
 log = logging.getLogger(__name__)
 
 CONTROL_SCOPE = "user-modify-playback-state"
-SCOPES = f"user-read-currently-playing user-library-read user-library-modify {CONTROL_SCOPE}"
+STATE_SCOPE = "user-read-playback-state"
+SCOPES = f"user-read-currently-playing user-library-read user-library-modify {CONTROL_SCOPE} {STATE_SCOPE}"
 LOGIN_TTL = 15 * 60
 
 
@@ -52,6 +53,7 @@ class Playback:
     artists: str
     progress_ms: int
     duration_ms: int
+    device_id: str | None = None  # the active device; None if unknown or none is active
 
     @property
     def remaining(self) -> float:
@@ -95,8 +97,11 @@ class Spotify:
 
     @property
     def can_control(self) -> bool:
-        """False for logins made before playback control needed its own permission."""
-        return self.logged_in and CONTROL_SCOPE in self.token.get("scope", "").split()
+        """False for logins made before playback control needed its own permissions."""
+        return self._has_scope(CONTROL_SCOPE) and self._has_scope(STATE_SCOPE)
+
+    def _has_scope(self, scope: str) -> bool:
+        return self.logged_in and scope in self.token.get("scope", "").split()
 
     def start_login(self, redirect_uri: str | None = None) -> str:
         s = self.store.settings
@@ -220,18 +225,21 @@ class Spotify:
             self._store_token(fresh, token["client_id"], token["refresh_token"])
             return self.token["access_token"]
 
-    async def _request(self, method: str, path: str, params: dict | None = None, retry: bool = True):
+    async def _request(
+        self, method: str, path: str, params: dict | None = None, body: dict | None = None, retry: bool = True
+    ):
         access = await self._access_token()
         try:
             async with self.session.request(
                 method,
                 self.api_url + path,
                 params=params,
+                json=body,
                 headers={"Authorization": f"Bearer {access}"},
             ) as r:
                 if r.status == 401 and retry and self.token:
                     self.token["expires_at"] = 0  # force a refresh, then retry once
-                    return await self._request(method, path, params, retry=False)
+                    return await self._request(method, path, params, body, retry=False)
                 if r.status == 429:
                     try:
                         retry_after = float(r.headers.get("Retry-After", "30"))
@@ -245,7 +253,7 @@ class Spotify:
                     if r.status == 403 and "PREMIUM_REQUIRED" in text:
                         raise SpotifyError("That needs Spotify Premium.", 403)
                     if r.status == 404 and "NO_ACTIVE_DEVICE" in text:
-                        raise SpotifyError("Nothing is playing on any device.", 404)
+                        raise SpotifyError("No Spotify device is active. Start playing in the Spotify app first.", 404)
                     if r.status == 403:
                         raise SpotifyError(
                             "Spotify refused (403). In development mode the app owner needs "
@@ -262,7 +270,8 @@ class Spotify:
             raise SpotifyError(f"Can't reach Spotify: {e.__class__.__name__}") from e
 
     async def currently_playing(self) -> Playback | None:
-        data = await self._request("GET", "/me/player/currently-playing")
+        path = "/me/player" if self._has_scope(STATE_SCOPE) else "/me/player/currently-playing"
+        data = await self._request("GET", path)
         if not isinstance(data, dict):
             return None
         item = data.get("item") or {}
@@ -274,6 +283,7 @@ class Spotify:
             artists=", ".join(a.get("name", "") for a in item.get("artists") or []),
             progress_ms=int(data.get("progress_ms") or 0),
             duration_ms=int(item.get("duration_ms") or 0),
+            device_id=(data.get("device") or {}).get("id"),
         )
 
     async def is_saved(self, uri: str) -> bool:
@@ -286,14 +296,27 @@ class Spotify:
     async def remove(self, uri: str) -> None:
         await self._request("DELETE", "/me/library", {"uris": uri})
 
-    async def skip_next(self) -> None:
-        await self._request("POST", "/me/player/next")
+    async def devices(self) -> list[str]:
+        data = await self._request("GET", "/me/player/devices")
+        devices = data.get("devices", []) if isinstance(data, dict) else []
+        return [d["id"] for d in devices if isinstance(d, dict) and d.get("id")]
 
-    async def skip_previous(self) -> None:
-        await self._request("POST", "/me/player/previous")
+    async def skip_next(self, device_id: str | None = None) -> None:
+        await self._request("POST", "/me/player/next", _device(device_id))
+
+    async def skip_previous(self, device_id: str | None = None) -> None:
+        await self._request("POST", "/me/player/previous", _device(device_id))
 
     async def pause(self) -> None:
         await self._request("PUT", "/me/player/pause")
 
-    async def resume(self) -> None:
-        await self._request("PUT", "/me/player/play")
+    async def resume(self, device_id: str | None = None) -> None:
+        """With a device_id, resume there even if Spotify no longer counts it as active."""
+        if device_id:
+            await self._request("PUT", "/me/player", body={"device_ids": [device_id], "play": True})
+        else:
+            await self._request("PUT", "/me/player/play")
+
+
+def _device(device_id: str | None) -> dict | None:
+    return {"device_id": device_id} if device_id else None

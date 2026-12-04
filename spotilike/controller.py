@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import time
 
@@ -41,6 +42,7 @@ class Controller:
         self.liked: bool | None = None
         self._liked_uri: str | None = None
         self._liked_at = 0.0
+        self._last_device: str | None = None
         self.error = ""
         self.rate_limited_until = 0.0
         self._error_backoff = 5.0
@@ -193,6 +195,21 @@ class Controller:
         self.error = ""
         self._error_backoff = 5.0
 
+    async def _fetch_playback(self) -> Playback | None:
+        """Spotify stops reporting a paused song after a while; keep it while its device is still connected."""
+        playback = await self.spotify.currently_playing()
+        if playback is not None:
+            if playback.device_id:
+                self._last_device = playback.device_id
+            return playback
+        held = self.playback
+        if held is None or held.uri is None or not self._last_device or not self.spotify.can_control:
+            return None
+        if self._last_device not in await self.spotify.devices():
+            self._last_device = None
+            return None
+        return dataclasses.replace(held, is_playing=False, device_id=None)
+
     async def _poll(self) -> float:
         now = time.monotonic()
         if now < self.rate_limited_until:
@@ -202,7 +219,7 @@ class Controller:
             self.update_led()
             return POLL_LOGGED_OUT
         try:
-            playback = await self.spotify.currently_playing()
+            playback = await self._fetch_playback()
             self._set_playback(playback)
             if playback and playback.uri:
                 await self._liked_status(playback.uri)
@@ -224,7 +241,7 @@ class Controller:
             return
         try:
             # re-check what's playing so a song that just ended isn't the one liked
-            playback = await self.spotify.currently_playing()
+            playback = await self._fetch_playback()
             self._set_playback(playback)
             if playback is None or playback.uri is None:
                 log.info("Button pressed, but nothing likeable is playing")
@@ -249,14 +266,20 @@ class Controller:
             self.flash("nope")
             return
         try:
+            idle_device = None if self.playback and self.playback.device_id else self._last_device
             if action == "next":
-                await self.spotify.skip_next()
+                await self.spotify.skip_next(idle_device)
             elif action == "previous":
-                await self.spotify.skip_previous()
+                await self.spotify.skip_previous(idle_device)
             else:
-                playback = await self.spotify.currently_playing()
-                action = "pause" if playback is not None and playback.is_playing else "resume"
-                await (self.spotify.pause() if action == "pause" else self.spotify.resume())
+                playback = await self._fetch_playback()
+                self._set_playback(playback)
+                if playback is not None and playback.is_playing:
+                    action = "pause"
+                    await self.spotify.pause()
+                else:
+                    action = "resume"
+                    await self.spotify.resume(None if playback and playback.device_id else self._last_device)
             self._clear_error()
             log.info("Playback: %s", action)
         except SpotifyError as e:

@@ -125,7 +125,7 @@ function render(s) {
 
   const p = s.playback;
   $("track").textContent = p ? (p.name || "Something's playing") : "Nothing playing";
-  $("artists").textContent = p ? p.artists : "";
+  $("artists").textContent = p ? (p.playing ? p.artists : `${p.artists} · Paused`) : "";
   const liked = $("liked");
   if (p && !p.likeable) {
     liked.textContent = "Can't like this one";
