@@ -43,6 +43,17 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(s.brightness, 255)
         self.assertEqual(s.redirect_uri, Settings().redirect_uri)
 
+    def test_button_settings_defaults_and_cleaning(self):
+        s = Store(self.dir).settings
+        self.assertEqual(s.gestures, {"press": "like", "double": "next", "triple": "previous", "hold": "playpause"})
+        self.assertEqual((s.tap_window_ms, s.hold_ms), (350, 1000))
+        (self.dir / "settings.json").write_text(
+            '{"gestures": {"press": "next", "double": "explode", "extra": "like"}, "tap_window_ms": 5, "hold_ms": "x"}'
+        )
+        s = Store(self.dir).settings
+        self.assertEqual(s.gestures, {"press": "next", "double": "next", "triple": "previous", "hold": "playpause"})
+        self.assertEqual((s.tap_window_ms, s.hold_ms), (150, 1000))
+
     def test_corrupt_json_is_ignored(self):
         self.dir.mkdir(mode=0o700)
         (self.dir / "token.json").write_text("{not json")

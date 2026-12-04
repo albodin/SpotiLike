@@ -42,6 +42,9 @@ Installer options: `--hostname NAME`, `--no-wifi-setup`, `--keep-bluetooth`.
 
 ## Using it
 
+These are the defaults. Change what each press does, and the timings, under
+**Button** in the web page.
+
 | Button | Does |
 | --- | --- |
 | Press | Like / unlike the song playing right now |

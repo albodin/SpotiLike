@@ -17,7 +17,7 @@ from aiohttp import web
 
 from . import __version__
 from .auth import PAIRING_TTL, Pairing, Sessions, describe_user_agent
-from .config import CLIENT_ID_RE, Store
+from .config import ACTIONS, CLIENT_ID_RE, DEFAULT_GESTURES, HOLD_MS, TAP_WINDOW_MS, Store
 from .controller import Controller
 from .spotify import Spotify, SpotifyError
 from .tls import callback_uri
@@ -300,6 +300,9 @@ class WebUI:
             "client_id": s.client_id,
             "redirect_uri": s.redirect_uri,
             "brightness": s.brightness,
+            "gestures": s.gestures,
+            "tap_window_ms": s.tap_window_ms,
+            "hold_ms": s.hold_ms,
         }
         status["wifi"] = {
             "enabled": w.enabled,
@@ -324,17 +327,32 @@ class WebUI:
     async def post_settings(self, request: web.Request) -> web.Response:
         self._authorize_change(request)
         body = await self._json(request)
-        s = self.store.settings
+        changes: dict = {}
         if "client_id" in body:
             client_id = str(body["client_id"]).strip()
             if not CLIENT_ID_RE.match(client_id):
                 return self._error("A client ID is 32 hex characters (from the Spotify developer dashboard).")
-            s.client_id = client_id
+            changes["client_id"] = client_id
         if "brightness" in body:
             try:
-                s.brightness = max(8, min(255, int(body["brightness"])))
+                changes["brightness"] = max(8, min(255, int(body["brightness"])))
             except (TypeError, ValueError):
                 return self._error("Brightness must be a number")
+        if "gestures" in body:
+            gestures = body["gestures"]
+            if not isinstance(gestures, dict) or not all(
+                g in DEFAULT_GESTURES and a in ACTIONS for g, a in gestures.items()
+            ):
+                return self._error("Unknown gesture or action")
+            changes["gestures"] = {**self.store.settings.gestures, **gestures}
+        for key, (low, high) in (("tap_window_ms", TAP_WINDOW_MS), ("hold_ms", HOLD_MS)):
+            if key in body:
+                value = body[key]
+                if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+                    return self._error(f"{key} must be a whole number from {low} to {high}")
+                changes[key] = value
+        for key, value in changes.items():
+            setattr(self.store.settings, key, value)
         self.store.save_settings()
         self.controller.update_led()
         return web.json_response({"ok": True})

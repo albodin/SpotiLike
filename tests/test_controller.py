@@ -95,10 +95,11 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.wifi = FakeWifi()
         self.pairing = Pairing()
         self.c = Controller(self.store, self.device, self.spotify, self.wifi, self.pairing)
-        for name, value in (("TAP_WINDOW", 0.05), ("HOLD", 0.05), ("CONTROL_REFRESH_DELAY", 0.01)):
-            patcher = mock.patch.object(controller_module, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.store.settings.tap_window_ms = 50
+        self.store.settings.hold_ms = 50
+        patcher = mock.patch.object(controller_module, "CONTROL_REFRESH_DELAY", 0.01)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     async def asyncTearDown(self):
         self.tmp.cleanup()
@@ -113,7 +114,7 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
             if hold:
                 await asyncio.sleep(hold)
             self.c.on_button("release")
-        await asyncio.sleep(controller_module.TAP_WINDOW + 0.03)
+        await asyncio.sleep(self.store.settings.tap_window_ms / 1000 + 0.03)
         while not self.c._actions.empty():
             await self.c._run_action(self.c._actions.get_nowait())
 
@@ -151,7 +152,7 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.c.on_button("release")
         self.assertEqual(self.c.led_command(), "hsv 0 0 80")  # white flash right away
         self.assertTrue(self.c._actions.empty())
-        await asyncio.sleep(controller_module.TAP_WINDOW + 0.03)
+        await asyncio.sleep(self.store.settings.tap_window_ms / 1000 + 0.03)
         self.assertEqual(self.c._actions.get_nowait(), "like")
 
     async def test_double_press_skips_forward(self):
@@ -164,9 +165,18 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_triple_press_goes_back(self):
         self.spotify.playing = SONG_A
-        await self.press(times=3)
+        self.c.on_button("press")
+        self.c.on_button("release")
+        self.c.on_button("press")
+        self.c.on_button("release")
+        self.c.on_button("press")
+        self.c.on_button("release")
+        self.assertEqual(self.c._actions.get_nowait(), "previous", "nothing is mapped above triple, so no wait")
+
+    async def test_extra_taps_start_a_new_sequence(self):
+        self.spotify.playing = SONG_A
         await self.press(times=4)
-        self.assertEqual(self.api_calls("next", "previous", "save", "remove"), [("previous",), ("previous",)])
+        self.assertEqual(self.api_calls("next", "previous", "save", "remove"), [("previous",), ("save", SONG_A.uri)])
 
     async def test_hold_pauses_and_resumes(self):
         self.spotify.playing = SONG_A
@@ -178,6 +188,32 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.spotify.playing = Playback(False, SONG_A.uri, "A", "Artist", 0, 200_000)
         await self.press(hold=0.08)
         self.assertEqual(self.api_calls("pause", "resume", "save", "remove"), [("pause",), ("resume",)])
+
+    async def test_gestures_can_be_remapped(self):
+        self.spotify.playing = SONG_A
+        self.store.settings.gestures = {"press": "next", "double": "like", "triple": "none", "hold": "previous"}
+        await self.press()
+        await self.press(times=2)
+        await self.press(hold=0.08)
+        self.assertEqual(self.api_calls("next", "previous", "save", "remove"),
+                         [("next",), ("save", SONG_A.uri), ("previous",)])
+
+    async def test_press_is_instant_when_nothing_else_is_mapped(self):
+        self.spotify.playing = SONG_A
+        self.store.settings.gestures = {"press": "like", "double": "none", "triple": "none", "hold": "none"}
+        self.c.on_button("press")
+        self.c.on_button("release")
+        self.assertEqual(self.c._actions.get_nowait(), "like")
+
+    async def test_unmapped_hold_counts_as_a_press(self):
+        self.spotify.playing = SONG_A
+        self.store.settings.gestures["hold"] = "none"
+        self.c.on_button("press")
+        await asyncio.sleep(0.08)
+        self.assertNotEqual(self.c.led_command(), "hsv 128 255 80")
+        self.c.on_button("release")
+        await self.press(times=0)
+        self.assertEqual(self.api_calls("save", "pause"), [("save", SONG_A.uri)])
 
     async def test_hold_after_a_tap_pauses_instead_of_liking(self):
         self.spotify.playing = SONG_A

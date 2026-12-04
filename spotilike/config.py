@@ -9,7 +9,7 @@ import os
 import re
 import secrets
 import tempfile
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,10 @@ log = logging.getLogger(__name__)
 DEFAULT_REDIRECT_URI = "http://127.0.0.1:9000"
 
 CLIENT_ID_RE = re.compile(r"^[0-9a-fA-F]{32}$")
+ACTIONS = ("like", "next", "previous", "playpause", "none")
+DEFAULT_GESTURES = {"press": "like", "double": "next", "triple": "previous", "hold": "playpause"}
+TAP_WINDOW_MS = (150, 1000)
+HOLD_MS = (400, 3000)  # below the 5 s Wi-Fi setup hold
 PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/l/i
 
 
@@ -35,6 +39,12 @@ def generate_password() -> str:
     return "-".join(chars[i : i + 4] for i in range(0, 12, 4))
 
 
+def _clamped_int(value: Any, default: int, low: int, high: int) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        return default
+    return max(low, min(high, value))
+
+
 def valid_redirect_uri(uri: str) -> bool:
     return bool(
         re.match(r"^https://[^\s/?#]+(/[^\s?#]*)?$", uri)
@@ -49,6 +59,9 @@ class Settings:
     brightness: int = 80
     serial_port: str = ""  # empty: auto-detect
     hotspot_password: str = ""
+    gestures: dict = field(default_factory=lambda: dict(DEFAULT_GESTURES))
+    tap_window_ms: int = 350
+    hold_ms: int = 1000
 
     def cleaned(self) -> Settings:
         s = Settings(**asdict(self))
@@ -56,9 +69,11 @@ class Settings:
             s.client_id = ""
         if not isinstance(s.redirect_uri, str) or not valid_redirect_uri(s.redirect_uri):
             s.redirect_uri = DEFAULT_REDIRECT_URI
-        if not isinstance(s.brightness, int) or isinstance(s.brightness, bool):
-            s.brightness = 80
-        s.brightness = max(8, min(255, s.brightness))
+        s.brightness = _clamped_int(s.brightness, 80, 8, 255)
+        gestures = s.gestures if isinstance(s.gestures, dict) else {}
+        s.gestures = {g: gestures[g] if gestures.get(g) in ACTIONS else a for g, a in DEFAULT_GESTURES.items()}
+        s.tap_window_ms = _clamped_int(s.tap_window_ms, 350, *TAP_WINDOW_MS)
+        s.hold_ms = _clamped_int(s.hold_ms, 1000, *HOLD_MS)
         if not isinstance(s.serial_port, str):
             s.serial_port = ""
         if not isinstance(s.hotspot_password, str) or not 8 <= len(s.hotspot_password) <= 63:

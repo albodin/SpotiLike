@@ -24,9 +24,8 @@ POLL_IDLE = 15.0
 POLL_LOGGED_OUT = 30.0
 LIKED_RECHECK = 30.0
 MAX_RATE_LIMIT_WAIT = 3600.0
-TAP_WINDOW = 0.35
-HOLD = 1.0
 SETUP_HOLD = 5.0
+TAP_GESTURES = ("press", "double", "triple")
 CONTROL_REFRESH_DELAY = 0.8
 
 
@@ -67,7 +66,9 @@ class Controller:
             if self._tap_timer:
                 self._tap_timer.cancel()
                 self._tap_timer = None
-            self._hold_timers.append(loop.call_later(HOLD, self._hold_reached, "pause"))
+            if self._action_for("hold") != "none":
+                hold = self.store.settings.hold_ms / 1000
+                self._hold_timers.append(loop.call_later(hold, self._hold_reached, "hold"))
             if self.wifi.state.enabled:
                 self._hold_timers.append(loop.call_later(SETUP_HOLD, self._hold_reached, "setup"))
             return
@@ -78,9 +79,9 @@ class Controller:
         if holding == "setup":
             self._taps = 0
             self._spawn(self._enter_setup())
-        elif holding == "pause":
+        elif holding == "hold":
             self._taps = 0
-            self._queue("playpause")
+            self._run_gesture("hold")
         else:
             self._tap()
         self.update_led()
@@ -95,16 +96,25 @@ class Controller:
             log.info("Pairing approved with the button")
             return
         self._taps += 1
-        self._tap_timer = asyncio.get_running_loop().call_later(TAP_WINDOW, self._taps_done)
+        if any(self._action_for(g) != "none" for g in TAP_GESTURES[self._taps :]):
+            window = self.store.settings.tap_window_ms / 1000
+            self._tap_timer = asyncio.get_running_loop().call_later(window, self._taps_done)
+        else:
+            self._taps_done()
 
     def _taps_done(self) -> None:
         taps, self._taps, self._tap_timer = self._taps, 0, None
-        action = {1: "like", 2: "next"}.get(taps, "previous")
-        if action != "like":
-            self.flash("skip")
-        self._queue(action)
+        self._run_gesture(TAP_GESTURES[min(taps, len(TAP_GESTURES)) - 1])
 
-    def _queue(self, action: str) -> None:
+    def _action_for(self, gesture: str) -> str:
+        return self.store.settings.gestures.get(gesture, "none")
+
+    def _run_gesture(self, gesture: str) -> None:
+        action = self._action_for(gesture)
+        if action == "none":
+            return
+        if action in ("next", "previous"):
+            self.flash("skip")
         with contextlib.suppress(asyncio.QueueFull):
             self._actions.put_nowait(action)
 
@@ -273,7 +283,7 @@ class Controller:
             return self._flash[0]
         if self._holding == "setup":
             return f"hsv 0 0 {b}"
-        if self._holding == "pause":
+        if self._holding == "hold":
             return f"hsv {CYAN} 255 {b}"
         if self.pairing.pending():
             return f"breathe {BLUE} 255 {b}"

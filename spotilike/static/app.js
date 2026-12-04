@@ -121,6 +121,7 @@ function render(s) {
   show("setup", setupMode);
   show("now", !setupMode);
   show("spotify", !setupMode);
+  show("button-card", !setupMode);
 
   const p = s.playback;
   $("track").textContent = p ? (p.name || "Something's playing") : "Nothing playing";
@@ -158,6 +159,12 @@ function render(s) {
   if (!s.login.auto) $("sp-paste-box").open = true;
   setInput("client-id", s.settings.client_id);
   setInput("brightness", s.settings.brightness);
+  for (const select of document.querySelectorAll(".gesture")) {
+    if (document.activeElement !== select) select.value = s.settings.gestures[select.dataset.gesture];
+  }
+  setInput("tap-window", s.settings.tap_window_ms);
+  setInput("hold", s.settings.hold_ms);
+  showTimings();
 
   for (const el of document.querySelectorAll(".hs-ssid")) el.textContent = w.hotspot_ssid;
   $("hs-pass").textContent = w.hotspot_password;
@@ -306,6 +313,39 @@ $("client-form").addEventListener("submit", async (ev) => {
     showError("client-error", e.message);
   }
 });
+
+function seconds(ms) {
+  return `${(ms / 1000).toFixed(2).replace(/\.?0+$/, "")} s`;
+}
+
+function showTimings() {
+  $("tap-window-value").textContent = seconds(Number($("tap-window").value));
+  $("hold-value").textContent = seconds(Number($("hold").value));
+}
+
+async function saveButton(change) {
+  showError("button-error", "");
+  try {
+    await api("POST", "/api/settings", change);
+  } catch (e) {
+    showError("button-error", e.message);
+  }
+}
+
+for (const select of document.querySelectorAll(".gesture")) {
+  select.addEventListener("change", () => {
+    saveButton({ gestures: { [select.dataset.gesture]: select.value } });
+    select.blur();
+  });
+}
+
+for (const [id, key] of [["tap-window", "tap_window_ms"], ["hold", "hold_ms"]]) {
+  $(id).addEventListener("input", showTimings);
+  $(id).addEventListener("change", () => {
+    saveButton({ [key]: Number($(id).value) });
+    $(id).blur();
+  });
+}
 
 $("brightness").addEventListener("change", async () => {
   await api("POST", "/api/settings", { brightness: Number($("brightness").value) }).catch(() => {});

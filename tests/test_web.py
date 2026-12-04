@@ -165,6 +165,20 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status, 200)
         self.assertEqual((self.store.settings.client_id, self.store.settings.brightness), ("ab" * 16, 255))
 
+    async def test_button_settings(self):
+        await self.pair(self.client)
+        r = await self.client.post("/api/settings", json={"gestures": {"hold": "none"}, "tap_window_ms": 500}, headers=H)
+        self.assertEqual(r.status, 200)
+        s = self.store.settings
+        self.assertEqual((s.gestures["hold"], s.gestures["press"], s.tap_window_ms), ("none", "like", 500))
+        for bad in ({"gestures": {"hold": "explode"}}, {"gestures": {"quadruple": "like"}}, {"gestures": "like"},
+                    {"hold_ms": 5000}, {"tap_window_ms": 0.5}, {"brightness": 40, "hold_ms": True}):
+            r = await self.client.post("/api/settings", json=bad, headers=H)
+            self.assertEqual(r.status, 400, bad)
+        self.assertEqual(s.brightness, 80, "a rejected request changes nothing")
+        status = await (await self.client.get("/api/status")).json()
+        self.assertEqual(status["settings"]["tap_window_ms"], 500)
+
     async def test_wifi_validation(self):
         await self.pair(self.client)
         r = await self.client.post("/api/wifi/connect", json={"ssid": "home", "password": "short"}, headers=H)
