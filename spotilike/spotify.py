@@ -262,6 +262,8 @@ class Spotify:
                             403,
                         )
                     raise SpotifyError(f"Spotify {method} {path}: HTTP {r.status} {_short(text)}", r.status)
+                if method != "GET":
+                    return None  # commands' replies carry nothing we use, and aren't always JSON
                 text = await r.text()
                 return json.loads(text) if text.strip() else None
         except ValueError as e:

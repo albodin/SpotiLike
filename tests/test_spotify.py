@@ -206,6 +206,11 @@ class SpotifyTests(unittest.IsolatedAsyncioTestCase):
         await self.spotify.skip_next("phone")
         self.assertIn(("/v1/me/player/next", {"device_id": "phone"}), self.fake.queries)
 
+    async def test_command_replies_are_not_parsed(self):
+        await self.login()
+        self.fake.fail_next = (200, {}, "not json")
+        await self.spotify.pause()
+
     async def test_older_login_still_reads_whats_playing(self):
         await self.login()
         self.spotify.token["scope"] = "user-read-currently-playing user-library-read user-library-modify"

@@ -294,6 +294,33 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.c.playback)
         self.assertEqual(self.steady_led(), "off")
 
+    async def test_remembered_device_survives_a_restart(self):
+        self.store.save_last_device("fedora")
+        self.c = Controller(self.store, self.device, self.spotify, self.wifi, self.pairing)
+        self.spotify.device_list = ["phone", "fedora"]
+        await self.press(hold=0.08)
+        self.assertEqual(self.spotify.device_args, ["fedora"])
+
+    async def test_only_connected_device_is_used_when_none_is_remembered(self):
+        self.spotify.device_list = ["fedora"]
+        await self.press(hold=0.08)
+        await self.press(times=2)
+        self.assertEqual(self.spotify.device_args, ["fedora", "fedora"])
+
+    async def test_no_guessing_between_several_devices(self):
+        self.spotify.device_list = ["fedora", "kitchen"]
+        await self.press(hold=0.08)
+        self.assertEqual(self.spotify.device_args, [None])
+
+    async def test_remembered_device_that_went_away_is_reported(self):
+        self.store.save_last_device("phone")
+        self.c = Controller(self.store, self.device, self.spotify, self.wifi, self.pairing)
+        self.spotify.device_list = ["fedora"]
+        await self.press(hold=0.08)
+        self.assertEqual(self.api_calls("resume"), [])
+        self.assertIn("isn't connected to Spotify anymore", self.c.error)
+        self.assertEqual(self.c.led_command(), "hsv 20 255 80")
+
     async def test_active_device_needs_no_device_id(self):
         self.spotify.playing = Playback(False, SONG_A.uri, "A", "Artist", 0, 200_000, "phone")
         await self.c._poll()

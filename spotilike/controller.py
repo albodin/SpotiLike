@@ -42,7 +42,7 @@ class Controller:
         self.liked: bool | None = None
         self._liked_uri: str | None = None
         self._liked_at = 0.0
-        self._last_device: str | None = None
+        self._last_device = store.load_last_device()
         self.error = ""
         self.rate_limited_until = 0.0
         self._error_backoff = 5.0
@@ -199,16 +199,27 @@ class Controller:
         """Spotify stops reporting a paused song after a while; keep it while its device is still connected."""
         playback = await self.spotify.currently_playing()
         if playback is not None:
-            if playback.device_id:
+            if playback.device_id and playback.device_id != self._last_device:
                 self._last_device = playback.device_id
+                self.store.save_last_device(playback.device_id)
             return playback
         held = self.playback
         if held is None or held.uri is None or not self._last_device or not self.spotify.can_control:
             return None
         if self._last_device not in await self.spotify.devices():
-            self._last_device = None
             return None
         return dataclasses.replace(held, is_playing=False, device_id=None)
+
+    async def _idle_device(self) -> str | None:
+        """Where to send a command when Spotify has no active device."""
+        available = await self.spotify.devices()
+        if self._last_device:
+            if self._last_device in available:
+                return self._last_device
+            raise SpotifyError(
+                "The device that was playing isn't connected to Spotify anymore. Open Spotify on it to resume."
+            )
+        return available[0] if len(available) == 1 else None
 
     async def _poll(self) -> float:
         now = time.monotonic()
@@ -266,11 +277,10 @@ class Controller:
             self.flash("nope")
             return
         try:
-            idle_device = None if self.playback and self.playback.device_id else self._last_device
-            if action == "next":
-                await self.spotify.skip_next(idle_device)
-            elif action == "previous":
-                await self.spotify.skip_previous(idle_device)
+            if action in ("next", "previous"):
+                active = self.playback is not None and self.playback.device_id is not None
+                device = None if active else await self._idle_device()
+                await (self.spotify.skip_next(device) if action == "next" else self.spotify.skip_previous(device))
             else:
                 playback = await self._fetch_playback()
                 self._set_playback(playback)
@@ -279,7 +289,8 @@ class Controller:
                     await self.spotify.pause()
                 else:
                     action = "resume"
-                    await self.spotify.resume(None if playback and playback.device_id else self._last_device)
+                    active = playback is not None and playback.device_id is not None
+                    await self.spotify.resume(None if active else await self._idle_device())
             self._clear_error()
             log.info("Playback: %s", action)
         except SpotifyError as e:

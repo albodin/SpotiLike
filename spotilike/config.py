@@ -147,6 +147,14 @@ class Store:
         else:
             write_private(path, token)
 
+    def load_last_device(self) -> str | None:
+        state = read_json(self.dir / "playback.json")
+        device = state.get("device_id") if isinstance(state, dict) else None
+        return device if isinstance(device, str) and device else None
+
+    def save_last_device(self, device_id: str) -> None:
+        write_private(self.dir / "playback.json", {"device_id": device_id})
+
     def load_sessions(self) -> dict:
         sessions = read_json(self.dir / "sessions.json")
         return sessions if isinstance(sessions, dict) else {}

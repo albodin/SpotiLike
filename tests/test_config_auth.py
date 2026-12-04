@@ -54,6 +54,13 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(s.gestures, {"press": "next", "double": "next", "triple": "previous", "hold": "playpause"})
         self.assertEqual((s.tap_window_ms, s.hold_ms), (150, 1000))
 
+    def test_last_device_is_remembered(self):
+        store = Store(self.dir)
+        self.assertIsNone(store.load_last_device())
+        store.save_last_device("fedora")
+        self.assertEqual(Store(self.dir).load_last_device(), "fedora")
+        self.assertEqual(stat.S_IMODE(os.stat(self.dir / "playback.json").st_mode), 0o600)
+
     def test_corrupt_json_is_ignored(self):
         self.dir.mkdir(mode=0o700)
         (self.dir / "token.json").write_text("{not json")
