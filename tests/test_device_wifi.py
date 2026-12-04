@@ -3,6 +3,7 @@ import os
 import select
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -190,7 +191,7 @@ class WifiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_idle_hotspot_retries_known_networks(self):
         await self.wifi.start_hotspot()
-        self.wifi._hotspot_since = self.wifi._last_activity = 0
+        self.wifi._hotspot_since = self.wifi._last_activity = time.monotonic() - wifi_module.HOTSPOT_IDLE - 1
         await self.wifi._tick()
         self.assertFalse(self.wifi.state.hotspot)
 
