@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SpotiLike</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>SpotiLike</h1>
+  </header>
+
+  <main>
+    <p id="loading" class="muted">Loading…</p>
+    <p id="offline" class="notice error" hidden>Can't reach SpotiLike. Retrying…</p>
+
+    <section id="pair" class="card" hidden>
+      <h2>Pair this device</h2>
+      <p>Only devices approved by pressing SpotiLike's button can control it.</p>
+      <button id="pair-start" class="primary">Pair this device</button>
+      <div id="pair-wait" hidden>
+        <p class="big">Press the button on your SpotiLike now.</p>
+        <p class="muted">Its light is breathing blue. <span id="pair-seconds"></span></p>
+        <button id="pair-cancel">Cancel</button>
+      </div>
+      <p id="pair-error" class="error" hidden></p>
+    </section>
+
+    <div id="app" hidden>
+      <section id="setup" class="card" hidden>
+        <h2>Connect SpotiLike to your Wi-Fi</h2>
+        <form id="wifi-form">
+          <label>Network
+            <select id="wifi-ssid"></select>
+          </label>
+          <label id="wifi-other-label" hidden>Network name
+            <input id="wifi-other" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false">
+          </label>
+          <label>Password
+            <input id="wifi-password" type="password" maxlength="63" autocomplete="off">
+          </label>
+          <button class="primary" type="submit">Connect</button>
+        </form>
+        <p class="small muted">Only 2.4 GHz networks show up here.</p>
+        <p id="wifi-error" class="error" hidden></p>
+        <div id="wifi-joining" class="notice" hidden>
+          <p><b>Joining <span id="joining-ssid"></span>…</b></p>
+          <p>This hotspot is going away. Reconnect this device to your normal Wi-Fi, then open
+            <a id="home-link"></a>.</p>
+          <p class="small">If the light goes back to breathing white after a minute, SpotiLike couldn't join.
+            Reconnect to <b class="hs-ssid"></b> and try again.</p>
+        </div>
+      </section>
+
+      <section id="now" class="card">
+        <h2>Now playing</h2>
+        <p id="track" class="big">—</p>
+        <p id="artists" class="muted"></p>
+        <p><span id="liked" class="badge" hidden></span></p>
+        <p id="error" class="error" hidden></p>
+        <p id="button-status" class="small muted"></p>
+      </section>
+
+      <section id="spotify" class="card">
+        <h2>Spotify</h2>
+        <div id="sp-connected" hidden>
+          <p>Connected. Press the button to like or unlike what's playing.</p>
+          <button id="sp-logout">Disconnect Spotify</button>
+        </div>
+        <p id="sp-need-client" class="notice" hidden>Before logging in, set up a Spotify app and paste its
+          Client ID below.</p>
+        <div id="sp-login" hidden>
+          <div id="sp-auto-box">
+            <p>Log in once and SpotiLike remembers it.</p>
+            <p class="notice small">After you approve, your browser will warn that the connection to
+              <b id="sp-host"></b> "isn't private". That's expected for a device on your home network.<br>
+              <b>iPhone:</b> Safari often just keeps loading instead. If so, lock your phone, wait about
+              15 seconds, and unlock it: the warning will be showing. Tap <i>Show Details</i>, then
+              <i>visit this website</i>, then <i>Visit Website</i>. If it gets stuck loading again, pull down
+              on the page to reload it. You only need to do this once.<br>
+              <b>Other browsers:</b> tap <i>Advanced</i>, then <i>Proceed</i> or <i>Accept the Risk</i>.</p>
+            <button id="sp-auto" class="primary">Log in with Spotify</button>
+          </div>
+          <details id="sp-paste-box">
+            <summary>Trouble? Log in with copy and paste instead</summary>
+            <ol class="steps">
+              <li>
+                <button id="sp-start">Start Spotify login</button>
+                <a id="sp-open" class="button primary" target="_blank" rel="noopener noreferrer" hidden>Open Spotify login</a>
+              </li>
+              <li>Approve access. You'll end up on a page that <b>doesn't load</b>. That's expected: its address
+                starts with <code>http://127.0.0.1</code>.</li>
+              <li>Copy that page's whole address, come back here and paste it:
+                <form id="sp-finish">
+                  <textarea id="sp-url" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"
+                    placeholder="http://127.0.0.1:9000/?code=…"></textarea>
+                  <button class="primary" type="submit">Finish</button>
+                </form>
+              </li>
+            </ol>
+          </details>
+          <p id="sp-error" class="error" hidden></p>
+        </div>
+        <details id="sp-app">
+          <summary>Spotify app</summary>
+          <ol class="steps small">
+            <li>At developer.spotify.com/dashboard, create an app that uses the Web API. Its owner needs
+              Spotify Premium; anyone else who uses it goes under <i>User Management</i> (up to 5).</li>
+            <li>Add both Redirect URIs, exactly: <code id="callback-uri"></code> and
+              <code id="redirect-uri"></code></li>
+            <li>Paste the app's Client ID here:</li>
+          </ol>
+          <form id="client-form" class="row">
+            <label>Client ID
+              <input id="client-id" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false">
+            </label>
+            <button type="submit">Save</button>
+          </form>
+          <p id="client-error" class="error" hidden></p>
+        </details>
+      </section>
+
+      <section id="wifi" class="card">
+        <h2>Wi-Fi</h2>
+        <p id="wifi-status"></p>
+        <div id="wifi-change-box" hidden>
+          <button id="wifi-change">Change Wi-Fi network…</button>
+          <p class="small muted">SpotiLike leaves this network and starts its own hotspot
+            <b class="hs-ssid"></b> (password <code id="hs-pass"></code>). Join it to pick a new network.
+            Holding the button for 5 seconds does the same.</p>
+        </div>
+        <p id="wifi-change-msg" class="notice" hidden></p>
+      </section>
+
+      <section class="card">
+        <h2>Light</h2>
+        <label>Brightness
+          <input id="brightness" type="range" min="8" max="255" step="1">
+        </label>
+        <details>
+          <summary>What the light means</summary>
+          <table class="legend">
+            <tr><td><span class="swatch green"></span></td><td>Liked (dim when paused)</td></tr>
+            <tr><td><span class="swatch red"></span></td><td>Not liked</td></tr>
+            <tr><td><span class="swatch off"></span></td><td>Nothing playing</td></tr>
+            <tr><td><span class="swatch white"></span></td><td>Quick flash: press received. Breathing: Wi-Fi setup hotspot is on</td></tr>
+            <tr><td><span class="swatch amber"></span></td><td>Flash: couldn't do that. Steady: Spotify or network problem</td></tr>
+            <tr><td><span class="swatch blue"></span></td><td>Breathing: a device is waiting to pair. Press to approve</td></tr>
+            <tr><td><span class="swatch purple"></span></td><td>Breathing: Spotify isn't connected</td></tr>
+          </table>
+        </details>
+      </section>
+
+      <section class="card">
+        <h2>Paired devices</h2>
+        <ul id="devices" class="devices"></ul>
+        <button id="unpair">Unpair this device</button>
+      </section>
+    </div>
+  </main>
+
+  <footer id="footer" class="small muted"></footer>
+</body>
+</html>

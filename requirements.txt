@@ -1,0 +1,3 @@
+# On the Pi these come from apt (python3-aiohttp, python3-serial); see deploy/install.sh.
+aiohttp>=3.8
+pyserial>=3.5
