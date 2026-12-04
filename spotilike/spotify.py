@@ -23,7 +23,8 @@ from .config import Store
 
 log = logging.getLogger(__name__)
 
-SCOPES = "user-read-currently-playing user-library-read user-library-modify"
+CONTROL_SCOPE = "user-modify-playback-state"
+SCOPES = f"user-read-currently-playing user-library-read user-library-modify {CONTROL_SCOPE}"
 LOGIN_TTL = 15 * 60
 
 
@@ -91,6 +92,11 @@ class Spotify:
     @property
     def logged_in(self) -> bool:
         return bool(self.token and self.token.get("refresh_token"))
+
+    @property
+    def can_control(self) -> bool:
+        """False for logins made before playback control needed its own permission."""
+        return self.logged_in and CONTROL_SCOPE in self.token.get("scope", "").split()
 
     def start_login(self, redirect_uri: str | None = None) -> str:
         s = self.store.settings
@@ -236,6 +242,10 @@ class Spotify:
                     return None
                 if r.status >= 400:
                     text = await r.text()
+                    if r.status == 403 and "PREMIUM_REQUIRED" in text:
+                        raise SpotifyError("That needs Spotify Premium.", 403)
+                    if r.status == 404 and "NO_ACTIVE_DEVICE" in text:
+                        raise SpotifyError("Nothing is playing on any device.", 404)
                     if r.status == 403:
                         raise SpotifyError(
                             "Spotify refused (403). In development mode the app owner needs "
@@ -275,3 +285,15 @@ class Spotify:
 
     async def remove(self, uri: str) -> None:
         await self._request("DELETE", "/me/library", {"uris": uri})
+
+    async def skip_next(self) -> None:
+        await self._request("POST", "/me/player/next")
+
+    async def skip_previous(self) -> None:
+        await self._request("POST", "/me/player/previous")
+
+    async def pause(self) -> None:
+        await self._request("PUT", "/me/player/pause")
+
+    async def resume(self) -> None:
+        await self._request("PUT", "/me/player/play")

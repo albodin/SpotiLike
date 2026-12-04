@@ -16,7 +16,7 @@ from .wifi import NetError, WifiManager
 log = logging.getLogger(__name__)
 
 # KMK hue scale (0-255)
-RED, AMBER, GREEN, BLUE, PURPLE = 0, 20, 85, 170, 200
+RED, AMBER, GREEN, CYAN, BLUE, PURPLE = 0, 20, 85, 128, 170, 200
 
 POLL_PLAYING = 4.0
 POLL_PAUSED = 10.0
@@ -24,8 +24,10 @@ POLL_IDLE = 15.0
 POLL_LOGGED_OUT = 30.0
 LIKED_RECHECK = 30.0
 MAX_RATE_LIMIT_WAIT = 3600.0
-SHORT_PRESS_MAX = 1.5
+TAP_WINDOW = 0.35
+HOLD = 1.0
 SETUP_HOLD = 5.0
+CONTROL_REFRESH_DELAY = 0.8
 
 
 class Controller:
@@ -45,50 +47,66 @@ class Controller:
         self._error_backoff = 5.0
 
         self._wake = asyncio.Event()
-        self._presses: asyncio.Queue[None] = asyncio.Queue(maxsize=2)
-        self._press_started: float | None = None
-        self._hold_timer: asyncio.TimerHandle | None = None
-        self._holding = False
+        self._actions: asyncio.Queue[str] = asyncio.Queue(maxsize=2)
+        self._pressed = False
+        self._hold_timers: list[asyncio.TimerHandle] = []
+        self._holding: str | None = None
+        self._taps = 0
+        self._tap_timer: asyncio.TimerHandle | None = None
         self._flash: tuple[str, float] | None = None
         self._tasks: set[asyncio.Task] = set()
 
     def on_button(self, event: str) -> None:
         loop = asyncio.get_running_loop()
-        now = time.monotonic()
-        if self._hold_timer:
-            self._hold_timer.cancel()
-            self._hold_timer = None
+        for timer in self._hold_timers:
+            timer.cancel()
+        self._hold_timers = []
         if event == "press":
-            self._press_started = now
-            self._holding = False
+            self._pressed = True
+            self._holding = None
+            if self._tap_timer:
+                self._tap_timer.cancel()
+                self._tap_timer = None
+            self._hold_timers.append(loop.call_later(HOLD, self._hold_reached, "pause"))
             if self.wifi.state.enabled:
-                self._hold_timer = loop.call_later(SETUP_HOLD, self._hold_reached)
+                self._hold_timers.append(loop.call_later(SETUP_HOLD, self._hold_reached, "setup"))
             return
-        started, self._press_started = self._press_started, None
-        if started is None:
+        if not self._pressed:
             return
-        if self._holding:
-            self._holding = False
+        self._pressed = False
+        holding, self._holding = self._holding, None
+        if holding == "setup":
+            self._taps = 0
             self._spawn(self._enter_setup())
-        elif now - started <= SHORT_PRESS_MAX:
-            self._short_press()
+        elif holding == "pause":
+            self._taps = 0
+            self._queue("playpause")
+        else:
+            self._tap()
         self.update_led()
 
-    def _hold_reached(self) -> None:
-        self._hold_timer = None
-        self._holding = True
+    def _hold_reached(self, kind: str) -> None:
+        self._holding = kind
         self.update_led()
 
-    def _short_press(self) -> None:
-        if self.pairing.approve():
+    def _tap(self) -> None:
+        self.flash("ack")
+        if self._taps == 0 and self.pairing.approve():
             log.info("Pairing approved with the button")
-            self.flash("ack")
             return
-        try:
-            self._presses.put_nowait(None)
-            self.flash("ack")
-        except asyncio.QueueFull:
-            pass
+        self._taps += 1
+        self._tap_timer = asyncio.get_running_loop().call_later(TAP_WINDOW, self._taps_done)
+
+    def _taps_done(self) -> None:
+        taps, self._taps, self._tap_timer = self._taps, 0, None
+        action = {1: "like", 2: "next"}.get(taps, "previous")
+        if action != "like":
+            self.flash("skip")
+        self._queue(action)
+
+    def _queue(self, action: str) -> None:
+        with contextlib.suppress(asyncio.QueueFull):
+            self._actions.put_nowait(action)
 
     async def _enter_setup(self) -> None:
         try:
@@ -113,12 +131,17 @@ class Controller:
             self.wake()
 
     async def run(self) -> None:
-        await asyncio.gather(self._poll_loop(), self._press_loop())
+        await asyncio.gather(self._poll_loop(), self._action_loop())
 
-    async def _press_loop(self) -> None:
+    async def _action_loop(self) -> None:
         while True:
-            await self._presses.get()
+            await self._run_action(await self._actions.get())
+
+    async def _run_action(self, action: str) -> None:
+        if action == "like":
             await self._toggle_like()
+        else:
+            await self._control_playback(action)
 
     async def _poll_loop(self) -> None:
         while True:
@@ -211,9 +234,35 @@ class Controller:
         finally:
             self.update_led()
 
+    async def _control_playback(self, action: str) -> None:
+        if not self.spotify.can_control or time.monotonic() < self.rate_limited_until:
+            self.flash("nope")
+            return
+        try:
+            if action == "next":
+                await self.spotify.skip_next()
+            elif action == "previous":
+                await self.spotify.skip_previous()
+            else:
+                playback = await self.spotify.currently_playing()
+                action = "pause" if playback is not None and playback.is_playing else "resume"
+                await (self.spotify.pause() if action == "pause" else self.spotify.resume())
+            self._clear_error()
+            log.info("Playback: %s", action)
+        except SpotifyError as e:
+            self._handle_error(e)
+            self.flash("nope")
+        finally:
+            self.update_led()
+        asyncio.get_running_loop().call_later(CONTROL_REFRESH_DELAY, self.wake)
+
     def flash(self, kind: str) -> None:
         b = self.store.settings.brightness
-        command, seconds = {"ack": (f"hsv 0 0 {b}", 0.15), "nope": (f"hsv {AMBER} 255 {b}", 0.8)}[kind]
+        command, seconds = {
+            "ack": (f"hsv 0 0 {b}", 0.15),
+            "skip": (f"hsv {CYAN} 255 {b}", 0.4),
+            "nope": (f"hsv {AMBER} 255 {b}", 0.8),
+        }[kind]
         self._flash = (command, time.monotonic() + seconds)
         self.update_led()
         asyncio.get_running_loop().call_later(seconds + 0.02, self.update_led)
@@ -222,8 +271,10 @@ class Controller:
         b = self.store.settings.brightness
         if self._flash and time.monotonic() < self._flash[1]:
             return self._flash[0]
-        if self._holding:
+        if self._holding == "setup":
             return f"hsv 0 0 {b}"
+        if self._holding == "pause":
+            return f"hsv {CYAN} 255 {b}"
         if self.pairing.pending():
             return f"breathe {BLUE} 255 {b}"
         if self.wifi.state.hotspot or self.wifi.state.busy:
@@ -245,7 +296,7 @@ class Controller:
         playback = self.playback
         return {
             "button": {"connected": self.device.connected, "port": self.device.port},
-            "spotify": {"connected": self.spotify.logged_in},
+            "spotify": {"connected": self.spotify.logged_in, "can_control": self.spotify.can_control},
             "playback": None
             if playback is None
             else {

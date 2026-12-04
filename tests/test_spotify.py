@@ -28,6 +28,10 @@ class FakeSpotifyServer:
         app.router.add_get("/v1/me/library/contains", self.contains)
         app.router.add_put("/v1/me/library", self.save)
         app.router.add_delete("/v1/me/library", self.remove)
+        app.router.add_post("/v1/me/player/next", self.player)
+        app.router.add_post("/v1/me/player/previous", self.player)
+        app.router.add_put("/v1/me/player/pause", self.player)
+        app.router.add_put("/v1/me/player/play", self.player)
         self.server = TestServer(app)
 
     async def token(self, request):
@@ -52,9 +56,9 @@ class FakeSpotifyServer:
     def _check(self, request):
         self.calls.append((request.method, request.path, request.query.get("uris")))
         if self.fail_next:
-            status, headers = self.fail_next
+            status, headers, *body = self.fail_next
             self.fail_next = None
-            return web.Response(status=status, headers=headers, text="{}")
+            return web.Response(status=status, headers=headers, text=body[0] if body else "{}")
         if self.expire_access and request.headers["Authorization"] == "Bearer access-0":
             return web.Response(status=401, text='{"error": {"status": 401}}')
         return None
@@ -88,6 +92,11 @@ class FakeSpotifyServer:
             return r
         self.saved.add(request.query["uris"])
         return web.Response(status=200)
+
+    async def player(self, request):
+        if (r := self._check(request)) is not None:
+            return r
+        return web.Response(status=204)
 
     async def remove(self, request):
         if (r := self._check(request)) is not None:
@@ -151,6 +160,35 @@ class SpotifyTests(unittest.IsolatedAsyncioTestCase):
         self.spotify.logout()
         with self.assertRaisesRegex(SpotifyError, "expired"):
             await self.spotify.finish_login(callback)
+
+    async def test_playback_controls(self):
+        await self.login()
+        self.assertTrue(self.spotify.can_control)
+        await self.spotify.skip_next()
+        await self.spotify.skip_previous()
+        await self.spotify.pause()
+        await self.spotify.resume()
+        self.assertEqual(
+            [c for c in self.fake.calls if "/player/" in c[1] and "currently" not in c[1]],
+            [("POST", "/v1/me/player/next", None), ("POST", "/v1/me/player/previous", None),
+             ("PUT", "/v1/me/player/pause", None), ("PUT", "/v1/me/player/play", None)],
+        )
+
+    async def test_older_login_cannot_control_playback(self):
+        await self.login()
+        self.spotify.token["scope"] = "user-read-currently-playing user-library-read user-library-modify"
+        self.assertFalse(self.spotify.can_control)
+        self.spotify.logout()
+        self.assertFalse(self.spotify.can_control)
+
+    async def test_skip_errors_are_readable(self):
+        await self.login()
+        self.fake.fail_next = (403, {}, '{"error": {"status": 403, "reason": "PREMIUM_REQUIRED"}}')
+        with self.assertRaisesRegex(SpotifyError, "needs Spotify Premium"):
+            await self.spotify.skip_next()
+        self.fake.fail_next = (404, {}, '{"error": {"status": 404, "reason": "NO_ACTIVE_DEVICE"}}')
+        with self.assertRaisesRegex(SpotifyError, "Nothing is playing on any device"):
+            await self.spotify.skip_next()
 
     async def test_state_mismatch_rejected(self):
         self.spotify.start_login()

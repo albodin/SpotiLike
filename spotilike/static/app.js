@@ -143,6 +143,7 @@ function render(s) {
 
   const needClient = !s.settings.client_id;
   show("sp-connected", s.spotify.connected);
+  show("sp-rescope", s.spotify.connected && !s.spotify.can_control);
   show("sp-need-client", needClient && !s.spotify.connected);
   show("sp-login", !s.spotify.connected && !needClient);
   if (needClient) $("sp-app").open = true;
@@ -227,11 +228,27 @@ $("wifi-change").addEventListener("click", async () => {
   show("wifi-change-msg");
 });
 
+async function startLogin(method) {
+  const { url } = await api("POST", "/api/spotify/login", { method });
+  return url;
+}
+
+$("sp-relogin").addEventListener("click", async () => {
+  if (!lastStatus.login.auto) {
+    alert("Disconnect Spotify, then log in again.");
+    return;
+  }
+  try {
+    window.location.href = await startLogin("auto");
+  } catch (e) {
+    alert(e.message);
+  }
+});
+
 $("sp-auto").addEventListener("click", async () => {
   showError("sp-error", "");
   try {
-    const { url } = await api("POST", "/api/spotify/login", { method: "auto" });
-    window.location.href = url;
+    window.location.href = await startLogin("auto");
   } catch (e) {
     showError("sp-error", e.message);
   }
@@ -240,7 +257,7 @@ $("sp-auto").addEventListener("click", async () => {
 $("sp-start").addEventListener("click", async () => {
   showError("sp-error", "");
   try {
-    const { url } = await api("POST", "/api/spotify/login", { method: "paste" });
+    const url = await startLogin("paste");
     $("sp-open").href = url;
     show("sp-start", false);
     show("sp-open");

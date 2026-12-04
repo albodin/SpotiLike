@@ -134,6 +134,7 @@ textarea { resize: vertical; margin-bottom: .5rem; }
 .swatch.red { background: #ef4444; }
 .swatch.off { background: transparent; }
 .swatch.white { background: #ffffff; }
+.swatch.cyan { background: #22d3ee; }
 .swatch.amber { background: #f59e0b; }
 .swatch.blue { background: #3b82f6; }
 .swatch.purple { background: #a855f7; }

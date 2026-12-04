@@ -67,7 +67,10 @@
       <section id="spotify" class="card">
         <h2>Spotify</h2>
         <div id="sp-connected" hidden>
-          <p>Connected. Press the button to like or unlike what's playing.</p>
+          <p>Connected. Press the button to like or unlike, double-press to skip, triple-press to go back, or hold it
+            for a second to pause or play.</p>
+          <p id="sp-rescope" class="notice small" hidden>Log in again to turn on skipping and pausing.
+            <button id="sp-relogin" class="small-button">Log in again</button></p>
           <button id="sp-logout">Disconnect Spotify</button>
         </div>
         <p id="sp-need-client" class="notice" hidden>Before logging in, set up a Spotify app and paste its
@@ -147,6 +150,7 @@
             <tr><td><span class="swatch red"></span></td><td>Not liked</td></tr>
             <tr><td><span class="swatch off"></span></td><td>Nothing playing</td></tr>
             <tr><td><span class="swatch white"></span></td><td>Quick flash: press received. Breathing: Wi-Fi setup hotspot is on</td></tr>
+            <tr><td><span class="swatch cyan"></span></td><td>Flash: skipping. Steady while holding the button: release to pause or play</td></tr>
             <tr><td><span class="swatch amber"></span></td><td>Flash: couldn't do that. Steady: Spotify or network problem</td></tr>
             <tr><td><span class="swatch blue"></span></td><td>Breathing: a device is waiting to pair. Press to approve</td></tr>
             <tr><td><span class="swatch purple"></span></td><td>Breathing: Spotify isn't connected</td></tr>

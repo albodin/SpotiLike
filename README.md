@@ -45,6 +45,9 @@ Installer options: `--hostname NAME`, `--no-wifi-setup`, `--keep-bluetooth`.
 | Button | Does |
 | --- | --- |
 | Press | Like / unlike the song playing right now |
+| Double-press | Skip to the next song (needs Spotify Premium) |
+| Triple-press | Go back to the previous song (needs Spotify Premium) |
+| Hold 1 s, release when it turns cyan | Pause or resume (needs Spotify Premium) |
 | Press while the light breathes blue | Approve the device that's asking to pair |
 | Hold 5 s, release when it turns white | Start the Wi-Fi setup hotspot |
 
@@ -53,6 +56,7 @@ Installer options: `--hostname NAME`, `--no-wifi-setup`, `--keep-bluetooth`.
 | Green / red | Liked / not liked (dim when paused) |
 | Off | Nothing playing |
 | White flash | Press received |
+| Cyan flash | Skipping to the next or previous song |
 | Amber flash | Couldn't do it (nothing playing, error) |
 | Steady amber | Spotify or network problem (details in the web page) |
 | Breathing blue | A device is waiting to pair |

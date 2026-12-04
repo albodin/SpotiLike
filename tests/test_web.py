@@ -35,7 +35,7 @@ class FakeController:
         self.woken = 0
 
     def status(self):
-        return {"button": {"connected": True, "port": "/dev/x"}, "spotify": {"connected": True},
+        return {"button": {"connected": True, "port": "/dev/x"}, "spotify": {"connected": True, "can_control": True},
                 "playback": None, "error": "", "rate_limited_for": 0}
 
     def update_led(self):
